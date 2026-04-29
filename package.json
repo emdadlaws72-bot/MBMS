@@ -1,0 +1,22 @@
+{
+  "name": "mysql-binlog-tracker",
+  "version": "1.0.0",
+  "description": "MySQL Binlog 数据变更追踪工具",
+  "main": "binlog-server.js",
+  "scripts": {
+    "start": "node binlog-server.js",
+    "dev": "nodemon binlog-server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "mysql2": "^3.6.0",
+    "cors": "^2.8.5",
+    "moment": "^2.29.4"
+  },
+  "devDependencies": {
+    "nodemon": "^3.0.1"
+  },
+  "keywords": ["mysql", "binlog", "tracker", "change-data-capture"],
+  "author": "MySQL Tracker Team",
+  "license": "MIT"
+}

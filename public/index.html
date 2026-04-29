@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MySQL Binlog 极速解析器</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/5.3.0/css/bootstrap.min.css">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        body {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+        }
+        .container {
+            max-width: 1400px;
+            margin: 20px auto;
+        }
+        .main-card {
+            margin-bottom: 1.5rem;
+            border-radius: 15px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+            overflow: hidden;
+            background: white;
+        }
+        .card-header {
+            background: linear-gradient(135deg, #42a5f5 0%, #1976d2 100%);
+            color: white;
+        }
+        .connection-status {
+            font-weight: bold;
+            font-size: 1.1em;
+        }
+        .status-connected {
+            color: #198754;
+        }
+        .status-disconnected {
+            color: #dc3545;
+        }
+        .status-tracking {
+            color: #0d6efd;
+        }
+        .event-type-insert { background: #198754; color: white; }
+        .event-type-update { background: #ffc107; color: black; }
+        .event-type-delete { background: #dc3545; color: white; }
+        .event-type-create { background: #0d6efd; color: white; }
+        .event-type-alter { background: #17a2b8; color: white; }
+        .event-type-drop { background: #6c757d; color: white; }
+        .event-type-transaction { background: #6f42c1; color: white; }
+        .table-responsive {
+            max-height: 500px;
+            overflow-y: auto;
+        }
+        .loading {
+            display: none;
+        }
+        .sql-text {
+            font-family: 'Courier New', monospace;
+            background-color: #f8f9fa;
+            padding: 0.5rem;
+            border-radius: 4px;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+            font-size: 0.9em;
+        }
+        .list-group-item {
+            cursor: pointer;
+        }
+        .list-group-item:hover {
+            background-color: #f8f9fa;
+        }
+        .d-flex.justify-content-between.align-items-center {
+            font-size: 0.9em;
+        }
+        .stats-card {
+            background: linear-gradient(135deg, #f5f7fa 0%, #c3cfe2 100%);
+        }
+        .btn-custom {
+            border-radius: 50px;
+            padding: 0.75rem 1.5rem;
+            font-weight: 500;
+        }
+        .filter-section {
+            background: #f8f9fa;
+            padding: 1.5rem;
+            border-radius: 10px;
+            margin-bottom: 1.5rem;
+        }
+        .progress-bar {
+            height: 8px;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container py-4">
+        <div class="row mb-4">
+            <div class="col-12 text-center">
+                <h1 class="text-white mb-3">MySQL Binlog 极速解析器</h1>
+                <p class="text-white text-opacity-90">50MB分片 + 流式解析 + 实时展示</p>
+            </div>
+        </div>
+
+        <div class="row mb-4">
+            <div class="col-12">
+                <div class="main-card">
+                    <div class="card-header">
+                        <h5 class="card-title mb-0">
+                            <i class="fas fa-database me-2"></i>
+                            数据库连接
+                        </h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="row mb-3">
+                            <div class="col-md-6">
+                                <div class="d-flex align-items-center mb-2">
+                                    <span class="me-2">连接状态：</span>
+                                    <span id="connectionStatus" class="connection-status status-disconnected">
+                                        <i class="fas fa-times-circle me-1"></i>未连接
+                                    </span>
+                                </div>
+                            </div>
+                            <div class="col-md-6">
+                                <div class="d-flex align-items-center mb-2">
+                                    <span class="me-2">解析状态：</span>
+                                    <span id="parseStatus" class="connection-status status-tracking">
+                                        <i class="fas fa-play-circle me-1"></i>准备就绪
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="row">
+                            <div class="col-md-6">
+                                <button id="connectBtn" class="btn btn-primary me-2">
+                                    <i class="fas fa-plug me-1"></i>连接
+                                </button>
+                                <button id="disconnectBtn" class="btn btn-secondary" disabled>
+                                    <i class="fas fa-unlink me-1"></i>断开连接
+                                </button>
+                            </div>
+                            <div class="col-md-6 text-md-end">
+                                <button id="stopParsingBtn" class="btn btn-danger" disabled>
+                                    <i class="fas fa-stop-circle me-1"></i>停止解析
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="connectionForm" class="row mb-4 d-none">
+            <div class="col-12">
+                <div class="main-card">
+                    <div class="card-header bg-light">
+                        <h5 class="card-title mb-0">
+                            <i class="fas fa-key me-2"></i>
+                            数据库连接信息
+                        </h5>
+                    </div>
+                    <div class="card-body">
+                        <form id="connectForm">
+                            <div class="row mb-3">
+                                <div class="col-md-4">
+                                    <label for="host" class="form-label">主机地址</label>
+                                    <input type="text" class="form-control" id="host" value="localhost" required>
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="port" class="form-label">端口号</label>
+                                    <input type="number" class="form-control" id="port" value="3306" required>
+                                </div>
+                                <div class="col-md-4">
+                                    <label for="username" class="form-label">用户名</label>
+                                    <input type="text" class="form-control" id="username" value="root" required>
+                                </div>
+                            </div>
+                            <div class="row mb-3">
+                                <div class="col-md-6">
+                                    <label for="password" class="form-label">密码</label>
+                                    <input type="password" class="form-control" id="password">
+                                </div>
+                                <div class="col-md-6">
+                                    <label for="database" class="form-label">数据库名称</label>
+                                    <input type="text" class="form-control" id="database">
+                                </div>
+                            </div>
+                            <div class="row">
+                                <div class="col-12 d-flex justify-content-end">
+                                    <button type="button" id="cancelConnectBtn" class="btn btn-secondary me-2">取消</button>
+                                    <button type="submit" id="submitConnectBtn" class="btn btn-primary">
+                                        <i class="fas fa-plug me-1"></i>连接
+                                    </button>
+                                </div>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="binlogFilesContainer" class="row mb-4 d-none">
+            <div class="col-12">
+                <div class="main-card">
+                    <div class="card-header bg-light">
+                        <h5 class="card-title mb-0">
+                            <i class="fas fa-list me-2"></i>
+                            Binlog 文件列表
+                        </h5>
+                    </div>
+                    <div class="card-body">
+                        <div id="binlogFilesList"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="queryConfig" class="row mb-4 d-none">
+            <div class="col-12">
+                <div class="main-card">
+                    <div class="card-header bg-light">
+                        <h5 class="card-title mb-0">
+                            <i class="fas fa-search me-2"></i>
+                            查询配置
+                        </h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="filter-section">
+                            <div class="row mb-3">
+                                <div class="col-md-6">
+                                    <label for="binlogFile" class="form-label">Binlog 文件名</label>
+                                    <input type="text" class="form-control" id="binlogFile" placeholder="自动获取">
+                                </div>
+                                <div class="col-md-6">
+                                    <label for="tableFilter" class="form-label">表名筛选（可选）</label>
+                                    <input type="text" class="form-control" id="tableFilter" placeholder="如: order">
+                                </div>
+                            </div>
+                            <div class="row mb-3">
+                                <div class="col-md-6">
+                                    <label for="operationType" class="form-label">操作类型</label>
+                                    <select class="form-select" id="operationType">
+                                        <option value="all">全部操作</option>
+                                        <option value="insert">只看 INSERT</option>
+                                        <option value="update">只看 UPDATE</option>
+                                        <option value="delete">只看 DELETE</option>
+                                        <option value="create">只看 CREATE</option>
+                                        <option value="alter">只看 ALTER</option>
+                                        <option value="drop">只看 DROP</option>
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <label for="startTime" class="form-label">开始时间（可选）</label>
+                                    <input type="datetime-local" class="form-control" id="startTime">
+                                </div>
+                                <div class="col-md-3">
+                                    <label for="endTime" class="form-label">结束时间（可选）</label>
+                                    <input type="datetime-local" class="form-control" id="endTime">
+                                </div>
+                            </div>
+                            <div class="row">
+                                <div class="col-12 d-flex justify-content-end flex-wrap">
+                                    <button id="getBinlogFilesBtn" class="btn btn-info me-2 mb-2">
+                                        <i class="fas fa-list me-1"></i>获取文件列表
+                                    </button>
+                                    <button id="parseStreamBtn" class="btn btn-success btn-custom me-2 mb-2">
+                                        <i class="fas fa-stream me-1"></i>开始解析
+                                    </button>
+                                    <button id="clearResultsBtn" class="btn btn-warning mb-2">
+                                        <i class="fas fa-trash me-1"></i>清除结果
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="categoryResults" class="row mb-4 d-none">
+            <div class="col-12">
+                <div class="main-card">
+                    <div class="card-header">
+                        <h5 class="card-title mb-0">
+                            <i class="fas fa-list me-2"></i>
+                            Binlog 事件记录
+                        </h5>
+                    </div>
+                    <div class="card-body">
+                        <div id="categoryLoadingIndicator" class="text-center my-4">
+                            <div class="spinner-border text-primary" role="status">
+                                <span class="visually-hidden">加载中...</span>
+                            </div>
+                            <p class="mt-2">正在解析 Binlog 事件...</p>
+                        </div>
+                        <div id="categoryResultsContainer"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="serverStatus" class="row mb-4 d-none">
+            <div class="col-12">
+                <div class="main-card">
+                    <div class="card-header bg-light">
+                        <h5 class="card-title mb-0">
+                            <i class="fas fa-info-circle me-2"></i>
+                            服务器状态信息
+                        </h5>
+                    </div>
+                    <div class="card-body">
+                        <div id="statusContainer"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div id="errorAlert" class="row mb-4 d-none">
+            <div class="col-12">
+                <div class="alert alert-danger" role="alert">
+                    <i class="fas fa-exclamation-circle me-2"></i>
+                    <span id="errorMessage"></span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/twitter-bootstrap/5.3.0/js/bootstrap.bundle.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/moment.js/2.29.4/moment.min.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>
